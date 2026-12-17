@@ -26,7 +26,8 @@ def local(ctx):
             'min_block_delay': 0,
             'network_delay': 2000, # message delay on the leaders' proposals during DDoS
             'ddos': True, # True for DDoS attack on the leader, False otherwise
-            'exp': 1 # multiplicative factor for exponential fallback
+            'exp': 1, # multiplicative factor for exponential fallback
+            'fixed_leader': False # True: lowest-sorted key leads every sync-path view
         },
         'mempool': {
             'queue_capacity': 10_000,
@@ -116,7 +117,8 @@ def remote(ctx):
             'min_block_delay': 100,
             'network_delay': 20_000, # message delay on the leaders' proposals during DDoS
             'ddos': True, # True for DDoS attack on the leader, False otherwise
-            'exp': 5 # multiplicative factor for exponential fallback
+            'exp': 5, # multiplicative factor for exponential fallback
+            'fixed_leader': False # True: lowest-sorted key leads every sync-path view
         },
         'mempool': {
             'queue_capacity': 100_000,

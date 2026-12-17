@@ -4,7 +4,7 @@ from os.path import basename, join, splitext
 from time import sleep
 
 from benchmark.commands import CommandMaker
-from benchmark.config import Key, TSSKey, LocalCommittee, NodeParameters, BenchParameters, ConfigError
+from benchmark.config import Key, TSSKey, place_lowest_key_first, LocalCommittee, NodeParameters, BenchParameters, ConfigError
 from benchmark.logs import LogParser, ParseError
 from benchmark.utils import Print, BenchError, PathMaker
 
@@ -59,12 +59,13 @@ class LocalBench:
             subprocess.run([cmd], shell=True)
 
             # Generate configuration files.
-            keys = []
             key_files = [PathMaker.key_file(i) for i in range(nodes)]
             for filename in key_files:
                 cmd = CommandMaker.generate_key(filename).split()
                 subprocess.run(cmd, check=True)
-                keys += [Key.from_file(filename)]
+            # Node 0 (file 0) holds the lowest-sorted key: the fixed leader.
+            keys = place_lowest_key_first(key_files)
+            Print.info(f'Node 0 (lowest-sorted key) is {keys[0].name}')
 
             # Generate threshold signature files.
             cmd = './node threshold_keys'
@@ -114,6 +115,7 @@ class LocalBench:
             Print.info(f'{self.faults} faults')
             Print.info(f'Timeout {self.node_parameters.timeout_delay} ms, Network delay {self.node_parameters.network_delay} ms')
             Print.info(f'DDOS attack {self.node_parameters.ddos}')
+            Print.info(f'Fixed leader {self.node_parameters.fixed_leader}')
 
             # Run the nodes.
             dbs = [PathMaker.db_path(i) for i in range(nodes)]

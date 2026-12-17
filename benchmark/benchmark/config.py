@@ -1,4 +1,6 @@
+from base64 import b64decode
 from json import dump, load
+from os import replace
 
 
 class ConfigError(Exception):
@@ -16,6 +18,25 @@ class Key:
         with open(filename, 'r') as f:
             data = load(f)
         return cls(data['name'], data['secret'])
+
+def place_lowest_key_first(key_files):
+    """ Swap key files so that file 0 holds the lowest-sorted public key ("node 0").
+
+    The nodes order public keys by their raw 32 bytes (Rust `Ord` on `[u8; 32]`), which is
+    not the order of the base64 strings, so we decode before comparing. Node i runs on
+    host i, so this puts the fixed leader on the first host (first region).
+    """
+    keys = [Key.from_file(f) for f in key_files]
+    lowest = min(range(len(keys)), key=lambda i: b64decode(keys[i].name))
+    if lowest != 0:
+        a, b = key_files[0], key_files[lowest]
+        tmp = a + '.swap'
+        replace(a, tmp)
+        replace(b, a)
+        replace(tmp, b)
+        keys[0], keys[lowest] = keys[lowest], keys[0]
+    return keys
+
 
 class TSSKey:
     def __init__(self, id, name, secret):
@@ -121,6 +142,7 @@ class NodeParameters:
         self.timeout_delay = json['consensus']['timeout_delay'] 
         self.network_delay = json['consensus']['network_delay'] 
         self.ddos = json['consensus']['ddos']
+        self.fixed_leader = bool(json['consensus'].get('fixed_leader', False))
         self.protocol = json['protocol']
         self.json = json
 

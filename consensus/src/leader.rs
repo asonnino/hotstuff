@@ -9,16 +9,25 @@ pub type LeaderElector = RandomLeaderElector;
 pub struct RandomLeaderElector {
     committee: Committee,
     random_coins: HashMap<SeqNumber, RandomCoin>,
+    fixed_leader: bool,
 }
 
 impl RandomLeaderElector {
     pub fn new(committee: Committee) -> Self {
-        Self { committee, random_coins: HashMap::new() }
+        Self { committee, random_coins: HashMap::new(), fixed_leader: false }
+    }
+
+    pub fn with_fixed_leader(mut self, fixed_leader: bool) -> Self {
+        self.fixed_leader = fixed_leader;
+        self
     }
 
     pub fn get_leader(&self, round: SeqNumber) -> PublicKey {
         let mut keys: Vec<_> = self.committee.authorities.keys().cloned().collect();
         keys.sort();
+        if self.fixed_leader {
+            return keys[0];
+        }
         keys[round as usize % self.committee.size()]
     }
 

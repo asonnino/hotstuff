@@ -30,6 +30,9 @@ pub struct Parameters {
     pub min_block_delay: u64,
     pub ddos: bool,
     pub exp: u64,
+    /// Use the lowest-sorted public key as leader of every view of the synchronous path.
+    #[serde(default)]
+    pub fixed_leader: bool,
 }
 
 impl Default for Parameters {
@@ -42,6 +45,7 @@ impl Default for Parameters {
             max_payload_size: 500,
             ddos: false,
             exp: 1,
+            fixed_leader: false,
         }
     }
 }

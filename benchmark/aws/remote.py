@@ -9,7 +9,7 @@ from math import ceil
 from os.path import join
 import subprocess
 
-from benchmark.config import Committee, Key, TSSKey, NodeParameters, BenchParameters, ConfigError
+from benchmark.config import Committee, Key, TSSKey, place_lowest_key_first, NodeParameters, BenchParameters, ConfigError
 from benchmark.utils import BenchError, Print, PathMaker, progress_bar
 from benchmark.commands import CommandMaker
 from benchmark.logs import LogParser, ParseError
@@ -146,12 +146,13 @@ class Bench:
         subprocess.run([cmd], shell=True)
 
         # Generate configuration files.
-        keys = []
         key_files = [PathMaker.key_file(i) for i in range(len(hosts))]
         for filename in key_files:
             cmd = CommandMaker.generate_key(filename).split()
             subprocess.run(cmd, check=True)
-            keys += [Key.from_file(filename)]
+        # Node 0 (file 0, first host, first region) holds the lowest-sorted key.
+        keys = place_lowest_key_first(key_files)
+        Print.info(f'Node 0 (lowest-sorted key) is {keys[0].name} on host {hosts[0]}')
 
         # Generate threshold signature files.
         nodes = len(hosts)
@@ -299,6 +300,7 @@ class Bench:
         Print.info(f'{bench_parameters.faults} faults')
         Print.info(f'Timeout {node_parameters.timeout_delay} ms, Network delay {node_parameters.network_delay} ms')
         Print.info(f'DDOS attack {node_parameters.ddos}')
+        Print.info(f'Fixed leader {node_parameters.fixed_leader}')
 
         hosts = selected_hosts[:bench_parameters.nodes[0]]
         # Upload all configuration files.

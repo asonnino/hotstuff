@@ -72,7 +72,8 @@ impl Consensus {
         });
 
         // The leader elector algorithm.
-        let leader_elector = LeaderElector::new(committee.clone());
+        let leader_elector = LeaderElector::new(committee.clone())
+            .with_fixed_leader(parameters.fixed_leader);
 
         // Make the mempool driver which will mediate our requests to the mempool.
         let mempool_driver = MempoolDriver::new(tx_consensus_mempool);
