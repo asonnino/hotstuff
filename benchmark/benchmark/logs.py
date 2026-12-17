@@ -1,7 +1,9 @@
+import json
 from datetime import datetime
 from glob import glob
 from multiprocessing import Pool
-from os.path import join
+from os import makedirs
+from os.path import exists, join, splitext
 from re import findall, search
 from statistics import mean
 
@@ -48,6 +50,7 @@ class LogParser:
             k: v for x in sizes for k, v in x.items() if k in self.commits
         }
         self.timeouts = max(timeouts)
+        self.crash_epoch = None  # Set by `process` if a crash log exists.
 
         # Check whether clients missed their target rate.
         if self.misses != 0:
@@ -232,10 +235,137 @@ class LogParser:
             '-----------------------------------------\n'
         )
 
+    WINDOW_STEP_S = 2.0
+    PLATEAU_STEP_S = 15.0
+    PLATEAU_WINDOW_S = 60.0
+    PLATEAU_WARMUP_S = 30.0
+
+    @staticmethod
+    def _percentile(sorted_values, q):
+        # Linear interpolation between closest ranks (q in [0, 100]).
+        if not sorted_values:
+            return None
+        pos = (len(sorted_values) - 1) * q / 100
+        low = int(pos)
+        high = min(low + 1, len(sorted_values) - 1)
+        return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * (pos - low)
+
+    def _sample_rows(self):
+        # One row per sample tx: (sample_id, sent, committed), in posix seconds.
+        # Same pairing as `_end_to_end_latency` (client i is paired with node i).
+        rows = []
+        for i, (sent, received) in enumerate(zip(self.sent_samples, self.received_samples)):
+            for tx_id, batch_id in received.items():
+                if batch_id in self.commits:
+                    rows.append((f'c{i}-{tx_id}', sent[tx_id], self.commits[batch_id]))
+        rows.sort(key=lambda x: x[2])
+        return rows
+
+    def _window_stats(self, rows, begin, end, t0):
+        # Stats over what is committed in (begin, end] (relative to t0); callers pick
+        # the open/closed side through `begin`/`end` offsets. Throughput counts the
+        # payload bytes of all batches committed in the window divided by the tx size
+        # (exactly like the global throughput), not scaled sample counts.
+        total = sum(
+            self.sizes[d] for d, c in self.commits.items()
+            if d in self.sizes and begin < c - t0 <= end
+        )
+        tps = total / self.size[0] / (end - begin)
+        latencies = sorted(
+            (c - s) * 1000 for _, s, c in rows if begin < c - t0 <= end
+        )
+        return tps, latencies
+
+    def timeseries(self):
+        # Rows (t_s, tps, p50_ms, p90_ms, committed_samples) at a 2 s step, window [t, t+2).
+        if not self.commits:
+            return []
+        t0 = min(self.start)
+        rows = self._sample_rows()
+        last = max(self.commits.values()) - t0
+        step = self.WINDOW_STEP_S
+        out = []
+        t = 0.0
+        while t <= last:
+            commits = [d for d, c in self.commits.items() if t <= c - t0 < t + step]
+            total = sum(self.sizes[d] for d in commits if d in self.sizes)
+            latencies = sorted(
+                (c - s) * 1000 for _, s, c in rows if t <= c - t0 < t + step
+            )
+            out.append((
+                t, total / self.size[0] / step,
+                self._percentile(latencies, 50), self._percentile(latencies, 90),
+                len(latencies),
+            ))
+            t += step
+        return out
+
+    def plateau(self):
+        # 60 s windows (t-60, t] sampled at every multiple of 15 s after the warm-up;
+        # keep windows with tps >= 0.9 x max tps; mean tps, MIN p50 and MIN p90.
+        if not self.commits:
+            return None
+        t0 = min(self.start)
+        rows = self._sample_rows()
+        last = max(self.commits.values()) - t0
+        samples = []
+        t = self.PLATEAU_STEP_S
+        while t <= last + self.PLATEAU_STEP_S:
+            if t >= self.PLATEAU_WARMUP_S:
+                begin = max(0.0, t - self.PLATEAU_WINDOW_S)
+                tps, latencies = self._window_stats(rows, begin, t, t0)
+                if latencies:
+                    samples.append((
+                        t, tps, self._percentile(latencies, 50),
+                        self._percentile(latencies, 90),
+                    ))
+            t += self.PLATEAU_STEP_S
+        if not samples:
+            return None
+        best = max(x[1] for x in samples)
+        kept = [x for x in samples if x[1] >= 0.9 * best]
+        result = {
+            'tps': mean(x[1] for x in kept),
+            'e2e_p50_ms': min(x[2] for x in kept),
+            'e2e_p90_ms': min(x[3] for x in kept),
+            'window_s': self.PLATEAU_WINDOW_S,
+            'step_s': self.PLATEAU_STEP_S,
+            'warmup_s': self.PLATEAU_WARMUP_S,
+            'kept_sample_times_s': [x[0] for x in kept],
+            'all_samples': [
+                {'t_s': x[0], 'tps': x[1], 'p50_ms': x[2], 'p90_ms': x[3]} for x in samples
+            ],
+        }
+        if self.crash_epoch is not None:
+            result['crash_t_s'] = self.crash_epoch - t0
+        return result
+
+    def write_extra_outputs(self, directory):
+        makedirs(directory, exist_ok=True)
+        t0 = min(self.start)
+        with open(join(directory, 'timeseries.csv'), 'w') as f:
+            f.write('t_s,tps,p50_ms,p90_ms,committed_samples\n')
+            for t, tps, p50, p90, count in self.timeseries():
+                cells = [f'{t:.1f}', f'{tps:.1f}']
+                cells += ['' if v is None else f'{v:.1f}' for v in (p50, p90)]
+                f.write(','.join(cells + [str(count)]) + '\n')
+        with open(join(directory, 'commits.csv'), 'w') as f:
+            f.write('sample_id,sent_s,committed_s,latency_ms\n')
+            for sample_id, sent, committed in self._sample_rows():
+                f.write(
+                    f'{sample_id},{sent - t0:.6f},{committed - t0:.6f},'
+                    f'{(committed - sent) * 1000:.3f}\n'
+                )
+        with open(join(directory, 'plateau.json'), 'w') as f:
+            json.dump(self.plateau(), f, indent=2)
+
     def print(self, filename):
         assert isinstance(filename, str)
         with open(filename, 'a') as f:
             f.write(self.result())
+        # Extra outputs go in a folder named after the result file, e.g.
+        # results/bench-4-1000-512-0/{timeseries.csv,plateau.json,commits.csv}.
+        self.write_extra_outputs(splitext(filename)[0])
 
     @classmethod
     def process(cls, directory, faults=0, protocol=0, ddos=False):
@@ -250,4 +380,9 @@ class LogParser:
             with open(filename, 'r') as f:
                 nodes += [f.read()]
 
-        return cls(clients, nodes, faults=faults, protocol=protocol, ddos=ddos)
+        parser = cls(clients, nodes, faults=faults, protocol=protocol, ddos=ddos)
+        crash_file = join(directory, 'crash.log')
+        if exists(crash_file):
+            with open(crash_file, 'r') as f:
+                parser.crash_epoch = float(f.read().split()[0])
+        return parser
