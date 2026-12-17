@@ -26,7 +26,7 @@ def local(ctx, rate=1000, duration=10, nodes=4, fixed_leader=False, crash_leader
             'max_payload_size': 500,
             'min_block_delay': 0,
             'network_delay': 2000, # message delay on the leaders' proposals during DDoS
-            'ddos': True, # True for DDoS attack on the leader, False otherwise
+            'ddos': False, # True for DDoS attack on the leader, False otherwise
             'exp': 1, # multiplicative factor for exponential fallback
             'fixed_leader': str(fixed_leader).lower() in ('1', 'true') # lowest-sorted key leads every sync-path view
         },
@@ -118,7 +118,7 @@ def remote(ctx):
             'max_payload_size': 1_000,
             'min_block_delay': 100,
             'network_delay': 20_000, # message delay on the leaders' proposals during DDoS
-            'ddos': True, # True for DDoS attack on the leader, False otherwise
+            'ddos': False, # True for DDoS attack on the leader, False otherwise
             'exp': 5, # multiplicative factor for exponential fallback
             'fixed_leader': False # True: lowest-sorted key leads every sync-path view
         },
