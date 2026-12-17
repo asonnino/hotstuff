@@ -47,6 +47,13 @@ class CommandMaker:
                 f'--rate {rate} --timeout {timeout} {nodes}')
 
     @staticmethod
+    def crash_node0(helper, delay, client_log, sessions, out):
+        assert isinstance(delay, (int, float))
+        names = ' '.join(sessions)
+        return (f'python3 {helper} --delay {delay} --client-log {client_log} '
+                f'--sessions {names} --out {out}')
+
+    @staticmethod
     def kill():
         return 'tmux kill-server'
 

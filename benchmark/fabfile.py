@@ -9,14 +9,15 @@ from aws.remote import Bench, BenchError
 
 
 @task
-def local(ctx):
-    ''' Run benchmarks on localhost '''
+def local(ctx, rate=1000, duration=10, nodes=4, fixed_leader=False, crash_leader_at=None):
+    ''' Run benchmarks on localhost (e.g. `fab local --rate=50000 --duration=90`) '''
     bench_params = {
-        'nodes': 4,
-        'rate': 1000,
+        'nodes': int(nodes),
+        'rate': int(rate),
         'tx_size': 512,
         'faults': 0,
-        'duration': 10,
+        'duration': int(duration),
+        'crash_leader_at': None if crash_leader_at is None else float(crash_leader_at),
     }
     node_params = {
         'consensus': {
@@ -27,7 +28,7 @@ def local(ctx):
             'network_delay': 2000, # message delay on the leaders' proposals during DDoS
             'ddos': True, # True for DDoS attack on the leader, False otherwise
             'exp': 1, # multiplicative factor for exponential fallback
-            'fixed_leader': False # True: lowest-sorted key leads every sync-path view
+            'fixed_leader': str(fixed_leader).lower() in ('1', 'true') # lowest-sorted key leads every sync-path view
         },
         'mempool': {
             'queue_capacity': 10_000,
@@ -108,6 +109,7 @@ def remote(ctx):
         'faults': 0, 
         'duration': 300,
         'runs': 2,
+        'crash_leader_at': None, # seconds after clients start: kill node 0 and its client
     }
     node_params = {
         'consensus': {

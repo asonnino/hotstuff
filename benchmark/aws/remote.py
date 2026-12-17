@@ -237,6 +237,19 @@ class Bench:
             )
             self._background_run(host, cmd, log_file)
 
+        # Crash node 0 (first host) and its client (no recovery). The helper runs on that host
+        # and uses the host clock relative to the client's start line.
+        if bench_parameters.crash_leader_at is not None:
+            Print.info(f'Node 0 and client 0 will crash {bench_parameters.crash_leader_at} s into the run')
+            Connection(hosts[0], user='ubuntu', connect_kwargs=self.connect).put(
+                PathMaker.crash_helper(), '.'
+            )
+            cmd = CommandMaker.crash_node0(
+                'crash_helper.py', bench_parameters.crash_leader_at, client_logs[0],
+                ['node-0', 'client-0'], PathMaker.crash_log_file()
+            )
+            self._background_run(hosts[0], cmd, join(PathMaker.logs_path(), 'crash-helper.log'))
+
         # Wait for the nodes to synchronize
         Print.info('Waiting for the nodes to synchronize...')
         sleep(node_parameters.timeout_delay / 1000)
@@ -247,7 +260,7 @@ class Bench:
             sleep(ceil(duration / 100))
         self.kill(hosts=hosts, delete_logs=False)
 
-    def _logs(self, hosts, faults, protocol, ddos):
+    def _logs(self, hosts, faults, protocol, ddos, crash_leader_at=None):
         # Delete local logs (if any).
         cmd = CommandMaker.clean_logs()
         subprocess.run([cmd], shell=True, stderr=subprocess.DEVNULL)
@@ -260,6 +273,11 @@ class Bench:
             c.get(
                 PathMaker.client_log_file(i), local=PathMaker.client_log_file(i)
             )
+            if i == 0 and crash_leader_at is not None:
+                try:
+                    c.get(PathMaker.crash_log_file(), local=PathMaker.crash_log_file())
+                except OSError:
+                    Print.warn('No crash.log on node 0 (run shorter than crash_leader_at?)')
 
         # Parse logs and return the parser.
         Print.info('Parsing logs and computing performance...')
@@ -338,7 +356,9 @@ class Bench:
                         self._run_single(
                             hosts, r, bench_parameters, node_parameters, debug
                         )
-                        self._logs(hosts, faults, protocol, ddos).print(PathMaker.result_file(
+                        self._logs(
+                            hosts, faults, protocol, ddos, bench_parameters.crash_leader_at
+                        ).print(PathMaker.result_file(
                             n, r, bench_parameters.tx_size, faults
                         ))
                     except (subprocess.SubprocessError, GroupException, ParseError) as e:

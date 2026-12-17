@@ -171,6 +171,8 @@ class BenchParameters:
             self.faults = int(json['faults'])
             self.duration = int(json['duration'])
             self.runs = int(json['runs']) if 'runs' in json else 1
+            crash = json.get('crash_leader_at')
+            self.crash_leader_at = None if crash is None else float(crash)
         except KeyError as e:
             raise ConfigError(f'Malformed bench parameters: missing key {e}')
 

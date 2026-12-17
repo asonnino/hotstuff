@@ -132,6 +132,15 @@ class LocalBench:
                 )
                 self._background_run(cmd, log_file)
 
+            # Crash node 0 and its client (no recovery) `crash_leader_at` s after clients start.
+            if self.crash_leader_at is not None:
+                Print.info(f'Node 0 and client 0 will crash {self.crash_leader_at} s into the run')
+                cmd = CommandMaker.crash_node0(
+                    PathMaker.crash_helper(), self.crash_leader_at, client_logs[0],
+                    ['node-0', 'client-0'], PathMaker.crash_log_file()
+                )
+                subprocess.Popen(cmd.split(), stdout=open(PathMaker.crash_log_file() + '.out', 'w'))
+
             # Wait for the nodes to synchronize
             Print.info('Waiting for the nodes to synchronize...')
             sleep(2 * self.node_parameters.timeout_delay / 1000)

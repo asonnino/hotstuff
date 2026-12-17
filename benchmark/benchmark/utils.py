@@ -42,6 +42,14 @@ class PathMaker:
         return f'.db-{i}'
 
     @staticmethod
+    def crash_log_file():
+        return join(PathMaker.logs_path(), 'crash.log')
+
+    @staticmethod
+    def crash_helper():
+        return join('benchmark', 'crash_helper.py')
+
+    @staticmethod
     def logs_path():
         return 'logs'
 
