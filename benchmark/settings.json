@@ -1,7 +1,7 @@
 {
     "key": {
-        "name": "Daniel",
-        "path": "/Users/xiangzhuolun/.ssh/aws"
+        "name": "baselines-ccs27",
+        "path": "/home/ubuntu/.ssh/baselines-ccs27"
     },
     "ports": {
         "consensus": 8000,
@@ -10,11 +10,18 @@
     },
     "repo": {
         "name": "hotstuff",
-        "url": "https://github.com/danielxiangzl/hotstuff.git",
-        "branch": "main"
+        "url": "/home/ubuntu/hotstuff.bundle",
+        "branch": "ccs27"
     },
     "instances": {
         "type": "m5d.8xlarge",
-        "regions": ["us-east-1", "us-east-2", "eu-central-1", "eu-west-2", "eu-west-3", "ap-northeast-1"]
+        "regions": [
+            "us-east-1",
+            "us-east-2",
+            "eu-central-1",
+            "eu-west-2",
+            "eu-west-3",
+            "ap-northeast-1"
+        ]
     }
 }

@@ -8,6 +8,7 @@ from time import sleep
 from math import ceil
 from os.path import join
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from benchmark.config import Committee, Key, TSSKey, place_lowest_key_first, NodeParameters, BenchParameters, ConfigError
 from benchmark.utils import (
@@ -53,6 +54,19 @@ class Bench:
             if output.stderr:
                 raise ExecutionError(output.stderr)
 
+    def _upload_bundle(self, hosts):
+        # The hosts clone and pull from a git bundle of the code instead of a public repo:
+        # copy the driver's bundle (repo.url, the same path on the driver and the hosts).
+        Print.info(f'Uploading {self.settings.repo_url} to {len(hosts)} hosts...')
+
+        def put(host):
+            Connection(host, user='ubuntu', connect_kwargs=self.connect).put(
+                self.settings.repo_url, self.settings.repo_url
+            )
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            list(pool.map(put, hosts))
+
     def install(self):
         Print.info('Installing rust and cloning the repo...')
         cmd = [
@@ -77,6 +91,7 @@ class Bench:
         ]
         hosts = self.manager.hosts(flat=True)
         try:
+            self._upload_bundle(hosts)
             g = Group(*hosts, user='ubuntu', connect_kwargs=self.connect)
             g.run(' && '.join(cmd), hide=True)
             Print.heading(f'Initialized testbed of {len(hosts)} nodes')
@@ -120,6 +135,7 @@ class Bench:
         Print.info(
             f'Updating {len(hosts)} nodes (branch "{self.settings.branch}")...'
         )
+        self._upload_bundle(hosts)
         cmd = [
             f'(cd {self.settings.repo_name} && git fetch -f)',
             f'(cd {self.settings.repo_name} && git checkout -f {self.settings.branch})',
