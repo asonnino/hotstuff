@@ -302,7 +302,7 @@ class LogParser:
 
     def plateau(self):
         # 60 s windows (t-60, t] sampled at every multiple of 15 s after the warm-up;
-        # keep windows with tps >= 0.9 x max tps; mean tps, MIN p50 and MIN p90.
+        # drop windows with tps > 1.1 x offered load, then keep tps >= 0.9 x max tps; mean tps, MIN p50 and MIN p90.
         if not self.commits:
             return None
         t0 = min(self.start)
@@ -322,9 +322,17 @@ class LogParser:
             t += self.PLATEAU_STEP_S
         if not samples:
             return None
-        best = max(x[1] for x in samples)
-        kept = [x for x in samples if x[1] >= 0.9 * best]
+        offered = sum(self.rate) if self.rate else None
+        offered = offered if offered and offered > 0 else None
+        # Drop catch-up bursts (tps > 1.1 x offered load) before taking the max.
+        pool = samples if offered is None else [x for x in samples if x[1] <= 1.1 * offered]
+        if not pool:
+            return None
+        best = max(x[1] for x in pool)
+        kept = [x for x in pool if x[1] >= 0.9 * best]
         result = {
+            'offered_tps': offered,
+            'burst_cap': 1.1,
             'tps': mean(x[1] for x in kept),
             'e2e_p50_ms': min(x[2] for x in kept),
             'e2e_p90_ms': min(x[3] for x in kept),
