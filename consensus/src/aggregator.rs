@@ -144,10 +144,9 @@ impl TCMaker {
         self.votes
             .push((author, timeout.signature, timeout.high_qc.round));
         self.weight += committee.stake(&author);
-        let mut threshold = committee.quorum_threshold();
-        if timeout.seq == 0 {
-            threshold = committee.large_threshold();
-        }
+        // The first TC used `large_threshold` (n - 1) to synchronise the start; with crashed
+        // nodes it can never form, so every view uses the normal quorum.
+        let threshold = committee.quorum_threshold();
         if self.weight >= threshold {
             self.weight = 0; // Ensures TC is only created once.
             return Ok(Some(TC {
