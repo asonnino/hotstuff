@@ -1,3 +1,5 @@
+from json import dump
+from os import makedirs
 from os.path import join
 
 
@@ -144,3 +146,39 @@ def progress_bar(iterable, prefix='', suffix='', decimals=1, length=30, fill='â–
         yield item
         printProgressBar(i + 1)
     print()
+
+
+def region_order_down(selected_hosts, hosts_by_region, regions, n, faults):
+    '''Node ids (sorted) that stay down for `faults` crashes in region order: the node ids
+    0..n-1 are stably sorted by the position of their host's region in `regions`, and the
+    first `faults` are taken. Node id i runs on `selected_hosts[i]`; a host's region is read
+    from `hosts_by_region` (region -> ips).'''
+    if not 0 <= faults <= n or len(selected_hosts) < n:
+        raise ValueError(f'cannot crash {faults} of {n} nodes ({len(selected_hosts)} hosts)')
+    region_of = {ip: region for region, ips in hosts_by_region.items() for ip in ips}
+    rank = {region: position for position, region in enumerate(regions)}
+    try:
+        keys = [rank[region_of[selected_hosts[i]]] for i in range(n)]
+    except KeyError as e:
+        raise ValueError(f'host or region {e} is not in the settings regions') from e
+    return sorted(sorted(range(n), key=lambda i: keys[i])[:faults])
+
+
+def down_record(selected_hosts, hosts_by_region, down_ids, n, faults):
+    '''The `down.json` content describing which nodes were not booted.'''
+    region_of = {ip: region for region, ips in hosts_by_region.items() for ip in ips}
+    return {
+        'crash_order': 'region-order',
+        'faults': faults,
+        'down_ids': list(down_ids),
+        'down_hosts': [selected_hosts[i] for i in down_ids],
+        'down_regions': [region_of[selected_hosts[i]] for i in down_ids],
+        'live_ids': [i for i in range(n) if i not in set(down_ids)],
+    }
+
+
+def write_down_record(record, *directories, prefix=''):
+    for directory in directories:
+        makedirs(directory, exist_ok=True)
+        with open(join(directory, f'{prefix}down.json'), 'w') as f:
+            dump(record, f, indent=2)

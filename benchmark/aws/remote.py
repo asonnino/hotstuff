@@ -10,7 +10,10 @@ from os.path import join
 import subprocess
 
 from benchmark.config import Committee, Key, TSSKey, place_lowest_key_first, NodeParameters, BenchParameters, ConfigError
-from benchmark.utils import BenchError, Print, PathMaker, progress_bar
+from benchmark.utils import (
+    BenchError, Print, PathMaker, progress_bar, region_order_down, down_record,
+    write_down_record
+)
 from benchmark.commands import CommandMaker
 from benchmark.logs import LogParser, ParseError
 from aws.instance import InstanceManager
@@ -191,7 +194,8 @@ class Bench:
 
         return committee
 
-    def _run_single(self, hosts, rate, bench_parameters, node_parameters, debug=False):
+    def _run_single(self, hosts, ids, rate, bench_parameters, node_parameters, debug=False):
+        # `ids[k]` is the node id running on `hosts[k]`; down nodes are in neither list.
         Print.info('Booting testbed...')
 
         # Kill any potentially unfinished run and delete logs.
@@ -207,7 +211,7 @@ class Bench:
         addresses = [f'{x}:{self.settings.front_port}' for x in hosts]
         rate_share = ceil(rate / committee.size())  # Take faults into account.
         timeout = node_parameters.timeout_delay
-        client_logs = [PathMaker.client_log_file(i) for i in range(len(hosts))]
+        client_logs = [PathMaker.client_log_file(i) for i in ids]
         for host, addr, log_file in zip(hosts, addresses, client_logs):
             cmd = CommandMaker.run_client(
                 addr,
@@ -222,10 +226,10 @@ class Bench:
         sleep(10)
 
         # Run the nodes.
-        key_files = [PathMaker.key_file(i) for i in range(len(hosts))]
-        dbs = [PathMaker.db_path(i) for i in range(len(hosts))]
-        node_logs = [PathMaker.node_log_file(i) for i in range(len(hosts))]
-        threshold_key_files = [PathMaker.threshold_key_file(i) for i in range(len(hosts))]
+        key_files = [PathMaker.key_file(i) for i in ids]
+        dbs = [PathMaker.db_path(i) for i in ids]
+        node_logs = [PathMaker.node_log_file(i) for i in ids]
+        threshold_key_files = [PathMaker.threshold_key_file(i) for i in ids]
         for host, key_file, threshold_key_file, db, log_file in zip(hosts, key_files, threshold_key_files, dbs, node_logs):
             cmd = CommandMaker.run_node(
                 key_file,
@@ -241,14 +245,15 @@ class Bench:
         # and uses the host clock relative to the client's start line.
         if bench_parameters.crash_leader_at is not None:
             Print.info(f'Node 0 and client 0 will crash {bench_parameters.crash_leader_at} s into the run')
-            Connection(hosts[0], user='ubuntu', connect_kwargs=self.connect).put(
+            leader = hosts[ids.index(0)]
+            Connection(leader, user='ubuntu', connect_kwargs=self.connect).put(
                 PathMaker.crash_helper(), '.'
             )
             cmd = CommandMaker.crash_node0(
-                'crash_helper.py', bench_parameters.crash_leader_at, client_logs[0],
+                'crash_helper.py', bench_parameters.crash_leader_at, client_logs[ids.index(0)],
                 ['node-0', 'client-0'], PathMaker.crash_log_file()
             )
-            self._background_run(hosts[0], cmd, join(PathMaker.logs_path(), 'crash-helper.log'))
+            self._background_run(leader, cmd, join(PathMaker.logs_path(), 'crash-helper.log'))
 
         # Wait for the nodes to synchronize
         Print.info('Waiting for the nodes to synchronize...')
@@ -260,14 +265,17 @@ class Bench:
             sleep(ceil(duration / 100))
         self.kill(hosts=hosts, delete_logs=False)
 
-    def _logs(self, hosts, faults, protocol, ddos, crash_leader_at=None):
+    def _logs(self, hosts, ids, faults, protocol, ddos, crash_leader_at=None, down=None):
         # Delete local logs (if any).
         cmd = CommandMaker.clean_logs()
         subprocess.run([cmd], shell=True, stderr=subprocess.DEVNULL)
+        if down is not None:
+            write_down_record(down, PathMaker.logs_path())
 
         # Download log files.
         progress = progress_bar(hosts, prefix='Downloading logs:')
-        for i, host in enumerate(progress):
+        for k, host in enumerate(progress):
+            i = ids[k]
             c = Connection(host, user='ubuntu', connect_kwargs=self.connect)
             c.get(PathMaker.node_log_file(i), local=PathMaker.node_log_file(i))
             c.get(
@@ -320,6 +328,7 @@ class Bench:
         Print.info(f'DDOS attack {node_parameters.ddos}')
         Print.info(f'Fixed leader {node_parameters.fixed_leader}')
 
+        hosts_by_region = self.manager.hosts()
         hosts = selected_hosts[:bench_parameters.nodes[0]]
         # Upload all configuration files.
         try:
@@ -342,9 +351,20 @@ class Bench:
                 #     Print.error(BenchError('Failed to configure nodes', e))
                 #     continue
 
-                # Do not boot faulty nodes.
+                # Do not boot faulty nodes: crash in region order, keeping node ids.
                 faults = bench_parameters.faults
-                hosts = hosts[:n-faults]
+                down_ids = region_order_down(
+                    hosts, hosts_by_region, self.settings.aws_regions, n, faults
+                )
+                if bench_parameters.crash_leader_at is not None and 0 in down_ids:
+                    raise BenchError(
+                        'Cannot crash the leader',
+                        ExecutionError(f'node 0 is already down (down ids {down_ids})')
+                    )
+                ids = [i for i in range(n) if i not in down_ids]
+                down = down_record(hosts, hosts_by_region, down_ids, n, faults)
+                hosts = [hosts[i] for i in ids]
+                Print.info(f'Down nodes (region order): {down_ids}')
 
                 protocol = node_parameters.protocol
                 ddos = node_parameters.ddos
@@ -354,13 +374,16 @@ class Bench:
                     Print.heading(f'Run {i+1}/{bench_parameters.runs}')
                     try:
                         self._run_single(
-                            hosts, r, bench_parameters, node_parameters, debug
+                            hosts, ids, r, bench_parameters, node_parameters, debug
+                        )
+                        result_file = PathMaker.result_file(
+                            n, r, bench_parameters.tx_size, faults
                         )
                         self._logs(
-                            hosts, faults, protocol, ddos, bench_parameters.crash_leader_at
-                        ).print(PathMaker.result_file(
-                            n, r, bench_parameters.tx_size, faults
-                        ))
+                            hosts, ids, faults, protocol, ddos,
+                            bench_parameters.crash_leader_at, down
+                        ).print(result_file)
+                        write_down_record(down, splitext(result_file)[0])
                     except (subprocess.SubprocessError, GroupException, ParseError) as e:
                         self.kill(hosts=hosts)
                         if isinstance(e, GroupException):
