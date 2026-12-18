@@ -1,0 +1,4 @@
+# Build-only: newer rustc rejects the old `bail!` macro (trailing semicolon in expression
+# position); cap lints at warnings so the unmodified sources still compile.
+[build]
+rustflags = ["--cap-lints", "warn"]
