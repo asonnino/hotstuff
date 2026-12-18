@@ -131,6 +131,11 @@ class Bench:
         output = c.run(cmd, hide=True)
         self._check_stderr(output)
 
+    def _launch_all(self, launches):
+        ''' Start every (host, command, log_file) at once, not one ssh after another. '''
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            list(pool.map(lambda launch: self._background_run(*launch), launches))
+
     def _update(self, hosts):
         Print.info(
             f'Updating {len(hosts)} nodes (branch "{self.settings.branch}")...'
@@ -228,6 +233,7 @@ class Bench:
         rate_share = ceil(rate / committee.size())  # Take faults into account.
         timeout = node_parameters.timeout_delay
         client_logs = [PathMaker.client_log_file(i) for i in ids]
+        launches = []
         for host, addr, log_file in zip(hosts, addresses, client_logs):
             cmd = CommandMaker.run_client(
                 addr,
@@ -236,7 +242,8 @@ class Bench:
                 timeout,
                 nodes=addresses
             )
-            self._background_run(host, cmd, log_file)
+            launches.append((host, cmd, log_file))
+        self._launch_all(launches)
 
         Print.info('Clients boosted...')
         sleep(10)
@@ -246,6 +253,7 @@ class Bench:
         dbs = [PathMaker.db_path(i) for i in ids]
         node_logs = [PathMaker.node_log_file(i) for i in ids]
         threshold_key_files = [PathMaker.threshold_key_file(i) for i in ids]
+        launches = []
         for host, key_file, threshold_key_file, db, log_file in zip(hosts, key_files, threshold_key_files, dbs, node_logs):
             cmd = CommandMaker.run_node(
                 key_file,
@@ -255,7 +263,8 @@ class Bench:
                 PathMaker.parameters_file(),
                 debug=debug
             )
-            self._background_run(host, cmd, log_file)
+            launches.append((host, cmd, log_file))
+        self._launch_all(launches)
 
         # Crash node 0 (first host) and its client (no recovery). The helper runs on that host
         # and uses the host clock relative to the client's start line.
@@ -288,10 +297,10 @@ class Bench:
         if down is not None:
             write_down_record(down, PathMaker.logs_path())
 
-        # Download log files.
-        progress = progress_bar(hosts, prefix='Downloading logs:')
-        for k, host in enumerate(progress):
-            i = ids[k]
+        # Download log files, 16 hosts at a time.
+        Print.info(f'Downloading logs from {len(hosts)} hosts...')
+
+        def download(host, i):
             c = Connection(host, user='ubuntu', connect_kwargs=self.connect)
             c.get(PathMaker.node_log_file(i), local=PathMaker.node_log_file(i))
             c.get(
@@ -302,6 +311,9 @@ class Bench:
                     c.get(PathMaker.crash_log_file(), local=PathMaker.crash_log_file())
                 except OSError:
                     Print.warn('No crash.log on node 0 (run shorter than crash_leader_at?)')
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            list(pool.map(download, hosts, ids))
 
         # Parse logs and return the parser.
         Print.info('Parsing logs and computing performance...')
